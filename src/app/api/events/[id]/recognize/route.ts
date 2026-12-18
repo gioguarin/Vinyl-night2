@@ -25,6 +25,12 @@ export async function POST(req: Request, ctx: Ctx) {
   if (key !== event.hostKey) {
     return NextResponse.json({ error: "Invalid host key" }, { status: 401 });
   }
+  if (event.locked) {
+    return NextResponse.json(
+      { error: "Session is locked — unlock it in the host console to add tracks." },
+      { status: 423 }
+    );
+  }
 
   const audio = form.get("audio");
   if (!(audio instanceof File) || audio.size === 0) {

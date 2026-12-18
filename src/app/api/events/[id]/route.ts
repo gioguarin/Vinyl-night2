@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { findEvent, keyFrom, requireHost, publicEvent } from "@/lib/auth";
 import { bus, channel } from "@/lib/bus";
+import { getProvider } from "@/lib/recognition";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -10,12 +11,31 @@ export async function GET(req: Request, ctx: Ctx) {
   const event = await findEvent(id);
   if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
 
-  const [artists, rsvpCount] = await Promise.all([
+  const isHost = keyFrom(req) === event.hostKey;
+  const [artists, rsvpCount, followers] = await Promise.all([
     prisma.artist.findMany({ where: { eventId: event.id }, orderBy: { order: "asc" } }),
     prisma.rsvp.count({ where: { eventId: event.id } }),
+    isHost
+      ? prisma.rsvp.findMany({
+          where: { eventId: event.id },
+          orderBy: { createdAt: "desc" },
+          select: { id: true, name: true, createdAt: true },
+        })
+      : Promise.resolve(null),
   ]);
 
-  return NextResponse.json({ event: publicEvent(event), artists, rsvpCount });
+  const spotifyConfigured = Boolean(
+    process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET
+  );
+
+  return NextResponse.json({
+    event: publicEvent(event),
+    artists,
+    rsvpCount,
+    ...(followers ? { followers } : {}),
+    spotifyConfigured,
+    recognitionProvider: getProvider().name,
+  });
 }
 
 const STATUSES = new Set(["upcoming", "live", "ended"]);
@@ -32,6 +52,8 @@ export async function PATCH(req: Request, ctx: Ctx) {
     startsAt?: string;
     endsAt?: string | null;
     status?: string;
+    locked?: boolean;
+    unlisted?: boolean;
     coverImage?: string | null;
     artists?: { name: string; bio?: string | null; url?: string | null }[];
   };
@@ -58,6 +80,8 @@ export async function PATCH(req: Request, ctx: Ctx) {
     data.endsAt = body.endsAt ? new Date(body.endsAt) : null;
   }
   if (body.status) data.status = body.status;
+  if (typeof body.locked === "boolean") data.locked = body.locked;
+  if (typeof body.unlisted === "boolean") data.unlisted = body.unlisted;
 
   const updated = await prisma.$transaction(async (tx) => {
     if (body.artists) {

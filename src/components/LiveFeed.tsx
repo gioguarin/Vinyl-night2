@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import NowPlayingCard, { type TrackView } from "./NowPlayingCard";
 import TrackList from "./TrackList";
+import SetlistActions from "./SetlistActions";
+import { readTrackVotes, writeTrackVote, type UserVote } from "@/lib/hosted-sessions";
 
 interface StreamTrack extends TrackView {
   hidden?: boolean;
@@ -18,18 +20,30 @@ type StreamMessage =
 const byNewest = (a: StreamTrack, b: StreamTrack) =>
   new Date(b.recognizedAt).getTime() - new Date(a.recognizedAt).getTime();
 
+/** Passive one-way mirror of a live Vinyl Night session with per-track 👍/👎 ranking. */
 export default function LiveFeed({
   eventId,
+  eventTitle = "Vinyl Night",
+  eventSlug = "vinyl-night",
+  playlistUrl,
   variant = "page",
 }: {
   eventId: string;
+  eventTitle?: string;
+  eventSlug?: string;
+  playlistUrl?: string | null;
   variant?: "page" | "projector";
 }) {
   const [tracks, setTracks] = useState<StreamTrack[]>([]); // newest first
   const [status, setStatus] = useState<string>("live");
   const [mode, setMode] = useState<"connecting" | "live" | "polling">("connecting");
+  const [votes, setVotes] = useState<Record<string, UserVote>>({});
   const errors = useRef(0);
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    setVotes(readTrackVotes());
+  }, []);
 
   useEffect(() => {
     let closed = false;
@@ -95,6 +109,40 @@ export default function LiveFeed({
     };
   }, [eventId]);
 
+  const handleVote = async (trackId: string, nextVote: UserVote | null) => {
+    const prevVote = votes[trackId] ?? null;
+    setVotes((curr) => {
+      const copy = { ...curr };
+      if (nextVote) copy[trackId] = nextVote;
+      else delete copy[trackId];
+      return copy;
+    });
+    writeTrackVote(trackId, nextVote);
+
+    setTracks((curr) =>
+      curr.map((t) => {
+        if (t.id !== trackId) return t;
+        let up = t.upvotes ?? 0;
+        let down = t.downvotes ?? 0;
+        if (prevVote === "up") up = Math.max(0, up - 1);
+        if (prevVote === "down") down = Math.max(0, down - 1);
+        if (nextVote === "up") up += 1;
+        if (nextVote === "down") down += 1;
+        return { ...t, upvotes: up, downvotes: down };
+      })
+    );
+
+    try {
+      await fetch(`/api/tracks/${trackId}/rate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vote: nextVote, prev: prevVote }),
+      });
+    } catch {
+      /* SSE or next poll reconciles */
+    }
+  };
+
   const [nowPlaying, ...history] = tracks;
 
   if (variant === "projector") {
@@ -118,7 +166,7 @@ export default function LiveFeed({
       <div className="flex items-center gap-3">
         {status === "live" ? (
           <span className="flex items-center gap-2 font-mono text-xs uppercase tracking-[0.25em] text-labelred">
-            <span className="live-dot inline-block h-2 w-2 rounded-full bg-labelred" /> Live
+            <span className="live-dot inline-block h-2 w-2 rounded-full bg-labelred" /> Live mirror
           </span>
         ) : (
           <span className="font-mono text-xs uppercase tracking-[0.25em] text-muted">
@@ -129,12 +177,29 @@ export default function LiveFeed({
           <span className="font-mono text-[10px] text-muted">refreshing every 20s</span>
         )}
       </div>
-      <NowPlayingCard track={nowPlaying ?? null} />
+      <NowPlayingCard
+        track={nowPlaying ?? null}
+        userVote={nowPlaying ? (votes[nowPlaying.id] ?? null) : null}
+        onVote={handleVote}
+      />
       <div>
-        <p className="mb-3 font-mono text-xs uppercase tracking-[0.25em] text-muted">
-          Set log · {tracks.length} {tracks.length === 1 ? "record" : "records"}
-        </p>
-        <TrackList tracks={history} emptyText="History appears as more records drop." />
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="font-mono text-xs uppercase tracking-[0.25em] text-muted">
+            Set log · {tracks.length} {tracks.length === 1 ? "record" : "records"}
+          </p>
+          <SetlistActions
+            title={eventTitle}
+            slug={eventSlug}
+            tracks={[...tracks].reverse()}
+            playlistUrl={playlistUrl}
+          />
+        </div>
+        <TrackList
+          tracks={history}
+          emptyText="History appears automatically as records drop."
+          userVotes={votes}
+          onVote={handleVote}
+        />
       </div>
     </div>
   );

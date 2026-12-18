@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "Track" ADD COLUMN "rating" INTEGER NOT NULL DEFAULT 0;

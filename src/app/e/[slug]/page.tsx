@@ -2,8 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import LiveFeed from "@/components/LiveFeed";
-import RsvpForm from "@/components/RsvpForm";
-import TrackList from "@/components/TrackList";
+import FollowNightCard from "@/components/FollowNightCard";
+import HostQuickBar from "@/components/HostQuickBar";
+import RecapTrackSection from "@/components/RecapTrackSection";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +34,6 @@ export default async function EventPage({ params }: Props) {
   });
   if (!event) notFound();
 
-  const rsvpCount = await prisma.rsvp.count({ where: { eventId: event.id } });
   const recapTracks =
     event.status === "ended"
       ? await prisma.track.findMany({
@@ -48,10 +48,19 @@ export default async function EventPage({ params }: Props) {
         ← Vinyl Night
       </Link>
 
+      <HostQuickBar slug={event.slug} />
+
       <header className="mt-6">
-        <p className="font-mono text-xs uppercase tracking-[0.25em] text-amber">
-          {fmtWhen(event.startsAt)}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-mono text-xs uppercase tracking-[0.25em] text-amber">
+            {fmtWhen(event.startsAt)}
+          </p>
+          {event.locked && (
+            <span className="rounded-full border border-line bg-surface2 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted">
+              🔒 Locked setlist
+            </span>
+          )}
+        </div>
         <h1 className="mt-2 text-4xl font-semibold tracking-tight">{event.title}</h1>
         {event.venue && <p className="mt-2 text-muted">{event.venue}</p>}
         {event.description && (
@@ -61,7 +70,12 @@ export default async function EventPage({ params }: Props) {
 
       {event.status === "live" && (
         <section className="mt-10 space-y-3">
-          <LiveFeed eventId={event.id} />
+          <LiveFeed
+            eventId={event.id}
+            eventTitle={event.title}
+            eventSlug={event.slug}
+            playlistUrl={event.playlistUrl}
+          />
           <p className="text-right">
             <Link
               href={`/e/${event.slug}/live`}
@@ -74,23 +88,17 @@ export default async function EventPage({ params }: Props) {
       )}
 
       {event.status === "ended" && (
-        <section className="mt-10">
-          <p className="mb-3 font-mono text-xs uppercase tracking-[0.25em] text-muted">
-            The set log · {recapTracks.length} records
-          </p>
-          {event.playlistUrl && (
-            <a
-              href={event.playlistUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="mb-4 inline-block rounded-lg bg-amber px-4 py-2 text-sm font-medium text-[color:var(--bg)]"
-            >
-              Open the playlist ↗
-            </a>
-          )}
-          <TrackList tracks={recapTracks} emptyText="No records made the log this time." />
-        </section>
+        <RecapTrackSection
+          title={event.title}
+          slug={event.slug}
+          playlistUrl={event.playlistUrl}
+          initialTracks={recapTracks}
+        />
       )}
+
+      <section className="mt-10">
+        <FollowNightCard slug={event.slug} title={event.title} venue={event.venue} />
+      </section>
 
       {event.artists.length > 0 && (
         <section className="mt-10">
@@ -123,12 +131,6 @@ export default async function EventPage({ params }: Props) {
               );
             })}
           </ul>
-        </section>
-      )}
-
-      {event.status === "upcoming" && (
-        <section className="mt-10">
-          <RsvpForm eventId={event.id} initialCount={rsvpCount} />
         </section>
       )}
     </main>

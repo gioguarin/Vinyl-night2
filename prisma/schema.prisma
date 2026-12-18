@@ -17,6 +17,8 @@ model Event {
   startsAt    DateTime
   endsAt      DateTime?
   status      String              @default("upcoming") // upcoming | live | ended
+  locked      Boolean             @default(false) // freezes set log against edits/new drops
+  unlisted    Boolean             @default(false) // hidden from public homepage list
   hostKey     String              @unique
   playlistUrl String?
   artists     Artist[]
@@ -48,6 +50,9 @@ model Track {
   spotifyId    String?
   provider     String
   confidence   Float?
+  rating       Int      @default(0) // 1 = thumbs up, -1 = thumbs down, 0 = unrated
+  upvotes      Int      @default(0)
+  downvotes    Int      @default(0)
   recognizedAt DateTime @default(now())
   hidden       Boolean  @default(false)
 }

@@ -10,6 +10,9 @@ const nextConfig: NextConfig =
         trailingSlash: true,
         images: { unoptimized: true },
       }
-    : {};
+    : {
+        output: "standalone",
+        images: { unoptimized: true },
+      };
 
 export default nextConfig;

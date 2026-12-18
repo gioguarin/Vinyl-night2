@@ -1,0 +1,9 @@
+.git
+node_modules
+.next
+.data
+.DS_Store
+**/._*
+._*
+*.db
+*.db-journal

@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useState } from "react";
 import CopyButton from "@/components/CopyButton";
+import { rememberHostedSession } from "@/lib/hosted-sessions";
 
 interface Created {
   publicUrl: string;
   hostUrl: string;
-  event: { slug: string };
+  hostKey?: string;
+  event: { slug: string; title: string };
 }
 
 export default function HostCreate() {
@@ -36,6 +38,13 @@ export default function HostCreate() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Could not create the event");
+      if (json.event?.slug && json.hostKey) {
+        rememberHostedSession({
+          slug: json.event.slug,
+          title: json.event.title ?? title,
+          hostKey: json.hostKey,
+        });
+      }
       setCreated(json);
     } catch (err) {
       setError(String(err instanceof Error ? err.message : err));

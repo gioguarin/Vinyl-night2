@@ -18,7 +18,9 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Invalid state" }, { status: 400 });
   }
 
-  const back = new URL(`/host/e/${slug}`, url.origin);
+  const proto = req.headers.get("x-forwarded-proto") ?? url.protocol.replace(":", "");
+  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? url.host;
+  const back = new URL(`/host/e/${slug}`, `${proto}://${host}`);
   back.searchParams.set("key", key);
 
   if (denied || !code) {

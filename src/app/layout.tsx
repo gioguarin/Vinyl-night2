@@ -13,6 +13,14 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
+      <head>
+        <script
+          defer
+          src="https://analytics.gioguarin.com/script.js"
+          data-website-id="ac727e39-6823-4cff-865f-38ec91ec60bf"
+          data-domains="vinyl.gioguarin.com"
+        />
+      </head>
       <body className="min-h-screen">{children}</body>
     </html>
   );

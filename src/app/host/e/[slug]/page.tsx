@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
 import CopyButton from "@/components/CopyButton";
+import { rememberHostedSession } from "@/lib/hosted-sessions";
 
 interface EventData {
   id: string;
@@ -12,6 +13,8 @@ interface EventData {
   venue: string | null;
   startsAt: string;
   status: string;
+  locked: boolean;
+  unlisted: boolean;
   playlistUrl: string | null;
 }
 interface ArtistRow {
@@ -55,6 +58,8 @@ export default function HostConsole({ params }: { params: Promise<{ slug: string
 
   const [notice, setNotice] = useState<string | null>(null);
   const [exportResult, setExportResult] = useState<ExportResult | null>(null);
+  const [spotifyConfigured, setSpotifyConfigured] = useState(false);
+  const [provider, setProvider] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Key comes from ?key= on first visit, then localStorage.
@@ -86,11 +91,16 @@ export default function HostConsole({ params }: { params: Promise<{ slug: string
   useEffect(() => {
     if (!key) return;
     (async () => {
-      const res = await fetch(`/api/events/${slug}`);
+      const res = await fetch(`/api/events/${slug}`, {
+        headers: { "x-host-key": key },
+      });
       if (!res.ok) return;
       const json = await res.json();
       setEvent(json.event);
       setRsvpCount(json.rsvpCount);
+      rememberHostedSession({ slug, title: json.event.title, hostKey: key });
+      setSpotifyConfigured(Boolean(json.spotifyConfigured));
+      if (json.recognitionProvider) setProvider(json.recognitionProvider);
       setTitle(json.event.title);
       setVenue(json.event.venue ?? "");
       setDescription(json.event.description ?? "");
@@ -215,7 +225,10 @@ export default function HostConsole({ params }: { params: Promise<{ slug: string
         </span>
       </header>
       <p className="mt-1 font-mono text-xs text-muted">
-        {rsvpCount} on the list · status: {event.status}
+        status: {event.status}
+        {event.locked ? " · 🔒 locked" : ""}
+        {event.unlisted ? " · unlisted" : ""}
+        {provider ? ` · recognizer: ${provider}` : ""}
       </p>
 
       {notice && (
@@ -247,6 +260,30 @@ export default function HostConsole({ params }: { params: Promise<{ slug: string
             onClick={() => setStatus("upcoming")}
           >
             Back to upcoming
+          </button>
+          <button
+            className={btn}
+            disabled={busy}
+            onClick={() =>
+              patch(
+                { locked: !event.locked },
+                event.locked ? "Session unlocked." : "Session locked — set log frozen."
+              )
+            }
+          >
+            {event.locked ? "🔓 Unlock session" : "🔒 Lock session"}
+          </button>
+          <button
+            className={btn}
+            disabled={busy}
+            onClick={() =>
+              patch(
+                { unlisted: !event.unlisted },
+                event.unlisted ? "Session listed on home." : "Session unlisted (link-only)."
+              )
+            }
+          >
+            {event.unlisted ? "Show on home" : "Make unlisted"}
           </button>
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -327,13 +364,24 @@ export default function HostConsole({ params }: { params: Promise<{ slug: string
       </section>
 
       <section className="mt-6 rounded-2xl border border-line bg-surface p-5">
-        <div className="flex items-baseline justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-mono text-xs uppercase tracking-[0.25em] text-muted">
             Set log · {tracks.length}
           </p>
-          <button className={btn} onClick={() => key && loadTracks(key)}>
-            Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {tracks.filter((t) => !t.hidden).length > 0 && (
+              <CopyButton
+                text={tracks
+                  .filter((t) => !t.hidden)
+                  .map((t) => `• ${t.title} — ${t.artist}`)
+                  .join("\n")}
+                label="Copy bullet list"
+              />
+            )}
+            <button className={btn} onClick={() => key && loadTracks(key)}>
+              Refresh
+            </button>
+          </div>
         </div>
         {tracks.length === 0 ? (
           <p className="mt-3 text-sm text-muted">
@@ -357,14 +405,46 @@ export default function HostConsole({ params }: { params: Promise<{ slug: string
       </section>
 
       <section className="mt-6 rounded-2xl border border-line bg-surface p-5">
-        <p className="font-mono text-xs uppercase tracking-[0.25em] text-muted">Playlist</p>
+        <p className="font-mono text-xs uppercase tracking-[0.25em] text-muted">Setlist export</p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <a className={btn} href={`/api/spotify/auth?slug=${slug}&key=${key}`}>
-            Connect Spotify
-          </a>
-          <button className={btn} disabled={busy || tracks.length === 0} onClick={runExport}>
-            Export playlist
+          <CopyButton
+            text={tracks
+              .filter((t) => !t.hidden)
+              .map((t) => `• ${t.title} — ${t.artist}`)
+              .join("\n")}
+            label="Copy bullet list"
+          />
+          <button
+            type="button"
+            className={btn}
+            disabled={tracks.filter((t) => !t.hidden).length === 0}
+            onClick={() => {
+              const lines = ["#EXTM3U", `#PLAYLIST:${event.title}`];
+              for (const t of tracks.filter((x) => !x.hidden)) {
+                lines.push(`#EXTINF:-1,${t.artist} - ${t.title}`);
+                lines.push(`${t.artist} - ${t.title}`);
+              }
+              const blob = new Blob([lines.join("\n") + "\n"], { type: "audio/x-mpegurl" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `${event.slug}.m3u`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+          >
+            Download .m3u
           </button>
+          {spotifyConfigured && (
+            <>
+              <a className={btn} href={`/api/spotify/auth?slug=${slug}&key=${key}`}>
+                Connect Spotify
+              </a>
+              <button className={btn} disabled={busy || tracks.length === 0} onClick={runExport}>
+                Export to Spotify
+              </button>
+            </>
+          )}
           {event.playlistUrl && (
             <a
               className="rounded-lg bg-amber px-3 py-1.5 text-sm font-medium text-[color:var(--bg)]"
@@ -376,6 +456,11 @@ export default function HostConsole({ params }: { params: Promise<{ slug: string
             </a>
           )}
         </div>
+        {!spotifyConfigured && (
+          <p className="mt-2 font-mono text-[11px] text-muted">
+            Copy or download .m3u works with zero logins. Add Spotify credentials later to enable direct Spotify playlist export.
+          </p>
+        )}
         {exportResult && (
           <div className="mt-3 text-sm">
             <p className="text-amber">Added {exportResult.added} tracks.</p>
